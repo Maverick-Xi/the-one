@@ -85,6 +85,14 @@ internal sealed class Snow : Form
         else { Hide(); elapsed.Stop(); }
     }
 
+    private static bool IsCodexProcess(Process process)
+    {
+        if (String.Equals(process.ProcessName, "Codex", StringComparison.OrdinalIgnoreCase))
+            return true;
+        return String.Equals(process.ProcessName, "ChatGPT", StringComparison.OrdinalIgnoreCase)
+            && String.Equals(process.MainModule.FileVersionInfo.ProductName, "Codex", StringComparison.OrdinalIgnoreCase);
+    }
+
     private void RefreshTarget()
     {
         IntPtr window = GetForegroundWindow();
@@ -97,8 +105,9 @@ internal sealed class Snow : Form
             {
                 try {
                     using (Process p = Process.GetProcessById(id))
-                        isCodex = String.Equals(p.ProcessName, "Codex", StringComparison.OrdinalIgnoreCase);
+                        isCodex = IsCodexProcess(p);
                 }
+                catch (System.ComponentModel.Win32Exception) { }
                 catch (ArgumentException) { }
                 catch (InvalidOperationException) { }
             }
