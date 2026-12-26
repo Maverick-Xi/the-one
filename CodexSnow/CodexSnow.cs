@@ -6,6 +6,8 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+
 internal sealed class Snow : Form
 {
     [StructLayout(LayoutKind.Sequential)]
@@ -45,6 +47,52 @@ internal sealed class Snow : Form
         }
     }
 
+    private const string RunKey = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string StartupName = "CodexSnow";
+
+    private static string StartupCommand
+    {
+        get { return "\"" + Application.ExecutablePath + "\""; }
+    }
+
+    private static bool StartsAtLogin()
+    {
+        return String.Equals(Registry.GetValue(RunKey, StartupName, null) as string,
+            StartupCommand, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void SetStartup(bool enable)
+    {
+        if (enable)
+        {
+            if (StartupCommand.Length > 260)
+                throw new InvalidOperationException("程序路径太长，请移至较短的路径后重试。");
+            Registry.SetValue(RunKey, StartupName, StartupCommand);
+        }
+        else if (StartsAtLogin())
+        {
+            using (RegistryKey key = Registry.CurrentUser.OpenSubKey(
+                @"Software\Microsoft\Windows\CurrentVersion\Run", true))
+                if (key != null) key.DeleteValue(StartupName, false);
+        }
+    }
+
+    private static ToolStripMenuItem StartupMenu()
+    {
+        var item = new ToolStripMenuItem("随 Codex 启动（登录后待命）");
+        item.Checked = StartsAtLogin();
+        item.Click += delegate {
+            try {
+                SetStartup(!item.Checked);
+                item.Checked = StartsAtLogin();
+            }
+            catch (Exception error) {
+                MessageBox.Show("无法更改自启动设置。\n" + error.Message, "Codex 飘雪");
+            }
+        };
+        return item;
+    }
+
     private Snow()
     {
         FormBorderStyle = FormBorderStyle.None;
@@ -68,6 +116,7 @@ internal sealed class Snow : Form
             ApplySetting();
         };
         menu.Items.Add(toggle);
+        menu.Items.Add(StartupMenu());
         menu.Items.Add("退出", null, delegate { Application.ExitThread(); });
         tray.Icon = SystemIcons.Application;
         tray.Text = "Codex 飘雪";
@@ -130,6 +179,35 @@ internal sealed class Snow : Form
         Invalidate();
     }
 
+    private Bitmap snowbank;
+
+    // Cache only the bottom strip. Opaque pixels avoid halos on the color-keyed window.
+    private void DrawSnowbank(Graphics graphics)
+    {
+        int width = ClientSize.Width;
+        int depth = Math.Min(18, ClientSize.Height / 36);
+        if (width < 1 || depth < 3) return;
+
+        if (snowbank == null || snowbank.Width != width || snowbank.Height != depth)
+        {
+            if (snowbank != null) snowbank.Dispose();
+            snowbank = new Bitmap(width, depth);
+            Color powder = Color.FromArgb(240, 248, 253);
+            Color ice = Color.FromArgb(193, 215, 233);
+            for (int x = 0; x < width; x++)
+            {
+                double edge = Math.Abs(2.0 * x / width - 1);
+                double drift = 0.21 + 0.56 * Math.Pow(edge, 5)
+                    + 0.065 * Math.Cos(x / 43.0) + 0.04 * Math.Sin(x / 17.0);
+                int height = Math.Max(2, (int)Math.Round(depth * drift));
+                int baseHeight = Math.Max(1, (int)(height * (0.52 + 0.16 * Math.Sin(x / 55.0))));
+                for (int y = 1; y <= height; y++)
+                    snowbank.SetPixel(x, depth - y, y <= baseHeight ? ice : powder);
+            }
+        }
+        graphics.DrawImageUnscaled(snowbank, 0, ClientSize.Height - depth);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         double t = elapsed.Elapsed.TotalSeconds;
@@ -141,12 +219,14 @@ internal sealed class Snow : Form
             int y = (int)((ySeed[i] * Height + t * speed[i]) % (Height + size)) - size;
             e.Graphics.FillEllipse(shades[i % 3], x, y, size, size);
         }
+        DrawSnowbank(e.Graphics);
     }
 
     protected override void Dispose(bool disposing)
     {
         if (disposing) {
             timer.Dispose();
+            if (snowbank != null) snowbank.Dispose();
             tray.Visible = false;
             tray.ContextMenuStrip.Dispose();
             tray.Dispose();
